@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Build / distribution
+build/
+dist/
+*.egg-info/
+
+# Local calibration cache (contains camera serial numbers)
+profiles/cache/
+
+# Sample data and exports
+*.dng
+*.DNG
+*.zip
+
+# Local screenshots / metadata dumps
+docs/screenshot_*
+docs/*metadata.txt
