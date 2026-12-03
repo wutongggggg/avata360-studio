@@ -122,6 +122,13 @@ r(θ) = 2·f·sin(θ/2) + a·θ³ + b·θ⁵      （像素）
 - 像素数据是 rawpy `output_color=raw` + `user_wb=[1,1,1,1]` 的线性相机 RGB；
   **绝不能先做 gamma/对比度/JPEG 再写回**。
 
+### 4.4.1 Bayer CFA DNG 兼容模式
+
+`project.export_dng(..., bayer_compat=True)` 会把渲染出的 RGB 重马赛克为 RGGB
+单通道 CFA DNG，调用 `dngwriter.write_bayer_dng()`。该模式是给拒绝 LinearRaw 的
+RAW 降噪器（例如 Lightroom AI Denoise）准备的；它不是原始 Bayer 数据，且 DxO
+PureRAW 仍要求相机/镜头模块支持。默认必须保持 `bayer_compat=False`。
+
 ## 5. 必须维护的不变量
 
 1. `project.export_dng()` 必须使用 `DNGFile.read_linear(half_size=False)`（不是 `read_srgb`）作为像素源。

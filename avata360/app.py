@@ -310,6 +310,9 @@ class ExportDialog(QDialog):
         self.preview_check = QCheckBox('嵌入 JPEG 预览图（仅供缩略图，不影响 RAW 数据）')
         self.preview_check.setChecked(True)
         form.addRow('', self.preview_check)
+        self.bayer_check = QCheckBox('Bayer CFA DNG（兼容 LR AI 去杂色；非 LinearRaw）')
+        self.bayer_check.setToolTip('勾选后把渲染结果重马赛克成 RGGB 单通道 CFA DNG。LR AI 去杂色可能识别；DxO 仍需相机/镜头支持。')
+        form.addRow('', self.bayer_check)
         note = QLabel('导出为 16-bit 3 通道线性 RAW（PhotometricInterpretation=LinearRaw），'
                       '像素值直接来自原始 16-bit Bayer 数据的去马赛克与几何重采样，'
                       '不是 JPEG 回写，可在 Lightroom / Photoshop Camera Raw 中作为 RAW 调整。')
@@ -400,7 +403,8 @@ class ExportDialog(QDialog):
         p['width'] = self.width_spin.value()
         p['height'] = self.height_spin.value()
         p['px_per_degree'] = self.pxdeg.value() if self.auto_size.isChecked() else None
-        p['embed_preview'] = self.preview_check.isChecked()
+        p['embed_preview'] = self.preview_check.isChecked() 
+        p['bayer_compat'] = self.bayer_check.isChecked()
         return self.name_edit.text().strip(), p
 
 
@@ -428,6 +432,8 @@ class BatchExportDialog(QDialog):
         self.preview_check = QCheckBox('嵌入 JPEG 预览图')
         self.preview_check.setChecked(True)
         form.addRow('', self.preview_check)
+        self.bayer_check = QCheckBox('导出 Bayer CFA DNG（兼容 LR AI 去杂色）')
+        form.addRow('', self.bayer_check)
         info = QLabel('将导出 %d 个勾选项目。每个项目使用它在胶片栏中保存的 FOV / yaw / pitch / roll / 画幅比例；'
                       '输出尺寸 = FOV × 每度像素，宽高比按各项目画幅比例。' % len(self.items))
         info.setWordWrap(True)
@@ -443,7 +449,8 @@ class BatchExportDialog(QDialog):
             self.folder_edit.setText(folder)
 
     def values(self):
-        return self.folder_edit.text().strip(), self.pxdeg.value(), self.preview_check.isChecked()
+        return (self.folder_edit.text().strip(), self.pxdeg.value(),
+                self.preview_check.isChecked(), self.bayer_check.isChecked())
 
 
 class BatchExportWorker(QThread):
@@ -451,12 +458,13 @@ class BatchExportWorker(QThread):
     done = Signal(list)
     error = Signal(str)
 
-    def __init__(self, items, folder: str, pxdeg: float, embed_preview: bool):
+    def __init__(self, items, folder: str, pxdeg: float, embed_preview: bool, bayer_compat: bool = False):
         super().__init__()
         self.items = items
         self.folder = folder
         self.pxdeg = pxdeg
         self.embed_preview = embed_preview
+        self.bayer_compat = bayer_compat
 
     def run(self):
         from .library import aspect_dims
@@ -483,7 +491,7 @@ class BatchExportWorker(QThread):
                     out = os.path.join(self.folder, '%s_crop_%d.dng' % (item.name, n))
                 project.export_dng(out, width, height, p.get('hfov', 90), p.get('yaw', 110),
                                    p.get('pitch', -15), p.get('roll', 0), feather=p.get('feather', 3.0),
-                                   embed_preview=self.embed_preview,
+                                   embed_preview=self.embed_preview, bayer_compat=self.bayer_compat,
                                    progress=lambda m, f, i=i, item=item: self.progress.emit(
                                        '(%d/%d) %s：%s' % (i + 1, total, item.name, m),
                                        (i + f) / max(1, total)))
@@ -1189,7 +1197,8 @@ class MainWindow(QMainWindow):
         self.export_worker = ExportWorker(self.project, dict(
             out_path=out_path, width=params['width'], height=params['height'],
             hfov=params['hfov'], yaw=params['yaw'], pitch=params['pitch'], roll=params['roll'],
-            feather=params['feather'], embed_preview=params['embed_preview']))
+            feather=params['feather'], embed_preview=params['embed_preview'],
+            bayer_compat=params.get('bayer_compat', False)))
         self.export_worker.progress.connect(self.on_progress)
         self.export_worker.done.connect(self.on_export_done)
         self.export_worker.error.connect(self.on_error)
@@ -1213,11 +1222,11 @@ class MainWindow(QMainWindow):
         dlg = BatchExportDialog(self, checked)
         if dlg.exec() != QDialog.Accepted:
             return
-        folder, pxdeg, embed_preview = dlg.values()
+        folder, pxdeg, embed_preview, bayer_compat = dlg.values()
         self.a_batch.setEnabled(False)
         self.progress.setVisible(True)
         self.progress.setValue(0)
-        self.batch_worker = BatchExportWorker(checked, folder, pxdeg, embed_preview)
+        self.batch_worker = BatchExportWorker(checked, folder, pxdeg, embed_preview, bayer_compat)
         self.batch_worker.progress.connect(self.on_progress)
         self.batch_worker.done.connect(self.on_batch_done)
         self.batch_worker.error.connect(self.on_error)
@@ -1287,6 +1296,8 @@ def main():
 
 if __name__ == '__main__':
     main()
+
+
 
 
 

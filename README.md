@@ -114,6 +114,13 @@ DNG 1.4 的 **LinearRaw**：
 这和 DxO PureRAW / Adobe DNG Converter 输出的线性 DNG 属于同一类，是真正的 RAW
 再封装。
 
+> **关于 DxO PureRAW / Lightroom AI 去杂色**：默认的 LinearRaw DNG 已经去马赛克，
+> DxO PureRAW 官方明确不支持 Linear DNG；Lightroom 的“去杂色（AI Denoise）”也主要
+> 针对 Bayer/CFA 原始马赛克。若你需要给 LR AI 去杂色使用，可在导出对话框勾选
+> **“Bayer CFA DNG（兼容 LR AI 去杂色）”**——软件会把渲染结果重马赛克为 RGGB
+> 单通道 CFA DNG。注意这与原始 Bayer 数据不是逐像素等价；DxO PureRAW 还要求相机/
+> 镜头在支持列表中，Avata360 目前不能保证被 DxO 识别。
+
 ---
 
 ## 5. 技术要点

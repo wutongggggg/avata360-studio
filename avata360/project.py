@@ -216,8 +216,8 @@ class AvataProject:
     def export_dng(self, out_path: str, width: int, height: int, hfov: float,
                    yaw: float, pitch: float, roll: float, feather: float = 3.0,
                    progress: Optional[Callable[[str, float], None]] = None,
-                   embed_preview: bool = True) -> str:
-        from .dngwriter import write_linear_dng
+                   embed_preview: bool = True, bayer_compat: bool = False) -> str:
+        from .dngwriter import write_bayer_dng, write_linear_dng
 
         if self.calibration is None:
             self.load_calibration()
@@ -258,9 +258,22 @@ class AvataProject:
             except Exception:
                 preview_jpeg = None
         meta = self._export_metadata(width, height)
-        if progress:
-            progress('封装 DNG（16-bit LinearRaw）…', 0.9)
-        write_linear_dng(out_path, rgb, meta, preview_jpeg=preview_jpeg)
+        if bayer_compat:
+            # Re-mosaic rendered RGB into a single-channel CFA DNG.  This is
+            # for RAW denoisers that refuse LinearRaw DNGs (e.g. Lightroom AI
+            # Denoise); it is optional and disabled by default.
+            mosaic = np.zeros((height, width), dtype=np.uint16)
+            mosaic[0::2, 0::2] = rgb[0::2, 0::2, 0]
+            mosaic[0::2, 1::2] = rgb[0::2, 1::2, 1]
+            mosaic[1::2, 0::2] = rgb[1::2, 0::2, 1]
+            mosaic[1::2, 1::2] = rgb[1::2, 1::2, 2]
+            if progress:
+                progress('封装 Bayer DNG（兼容 LR AI 去杂色）…', 0.9)
+            write_bayer_dng(out_path, mosaic, meta)
+        else:
+            if progress:
+                progress('封装 DNG（16-bit LinearRaw）…', 0.9)
+            write_linear_dng(out_path, rgb, meta, preview_jpeg=preview_jpeg)
         if progress:
             progress('完成：%s' % os.path.basename(out_path), 1.0)
         return out_path
@@ -269,7 +282,7 @@ class AvataProject:
                             progress: Optional[Callable[[str, float], None]] = None,
                             embed_preview: bool = True) -> str:
         """Export the whole stitched sphere as a 2:1 LinearRaw DNG."""
-        from .dngwriter import write_linear_dng
+        from .dngwriter import write_bayer_dng, write_linear_dng
         from .stitch import stitch_equirect
 
         width = int(width)
@@ -334,11 +347,13 @@ class AvataProject:
             calibration_illuminant2=d.calibration_illuminant2,
             baseline_exposure=d.baseline_exposure,
             profile_tone_curve=d.profile_tone_curve,
+            cfa_pattern=[0, 1, 1, 2],
             camera_serial=d.camera_serial,
             source_filename=os.path.basename(d.path),
             xmp=d.xmp_text,
             crop_info=dict(width=width, height=height),
         )
+
 
 
 

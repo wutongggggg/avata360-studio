@@ -51,6 +51,7 @@ __all__ = [
     "DNG_BACKWARD_VERSION",
     "PHOTOMETRIC_LINEAR_RAW",
     "write_linear_dng",
+    "write_bayer_dng",
     "write_dng",
 ]
 
@@ -113,6 +114,10 @@ TAG_YCBCR_COEFFICIENTS = 529
 TAG_YCBCR_SUBSAMPLING = 530
 TAG_YCBCR_POSITIONING = 531
 TAG_REFERENCE_BLACK_WHITE = 532
+TAG_CFA_REPEAT_PATTERN_DIM = 33421
+TAG_CFA_PATTERN = 33422
+TAG_CFA_PLANE_COLOR = 50710
+TAG_CFA_LAYOUT = 50711
 
 TAG_DNG_VERSION = 50706
 TAG_DNG_BACKWARD_VERSION = 50707
@@ -534,6 +539,85 @@ def _build_raw_ifd_tags(
     return tags
 
 
+def _build_bayer_ifd_tags(
+    *,
+    width: int,
+    height: int,
+    strip_offset: int,
+    strip_byte_count: int,
+    sub_ifd_offset: int | None,
+    md: Mapping[str, Any],
+) -> list[_Tag]:
+    """IFD0 tags for a single-channel CFA (Bayer) DNG."""
+    cfa = tuple(int(v) for v in md.get("cfa_pattern", (0, 1, 1, 2)))
+    if len(cfa) != 4:
+        raise ValueError("cfa_pattern must contain 4 values")
+    tags: list[_Tag] = [
+        _Tag(TAG_NEW_SUBFILE_TYPE, TIFF_LONG, (0,)),
+        _Tag(TAG_IMAGE_WIDTH, TIFF_LONG, (width,)),
+        _Tag(TAG_IMAGE_LENGTH, TIFF_LONG, (height,)),
+        _Tag(TAG_BITS_PER_SAMPLE, TIFF_SHORT, (16,)),
+        _Tag(TAG_COMPRESSION, TIFF_SHORT, (COMPRESSION_NONE,)),
+        _Tag(TAG_PHOTOMETRIC_INTERPRETATION, TIFF_SHORT, (32803,)),
+        _Tag(TAG_IMAGE_DESCRIPTION, TIFF_ASCII, f"{md['make']} {md['model']} CFA"),
+        _Tag(TAG_MAKE, TIFF_ASCII, md["make"]),
+        _Tag(TAG_MODEL, TIFF_ASCII, md["model"]),
+        _Tag(TAG_STRIP_OFFSETS, TIFF_LONG, (strip_offset,)),
+        _Tag(TAG_ORIENTATION, TIFF_SHORT, (md["orientation"],)),
+        _Tag(TAG_SAMPLES_PER_PIXEL, TIFF_SHORT, (1,)),
+        _Tag(TAG_ROWS_PER_STRIP, TIFF_LONG, (height,)),
+        _Tag(TAG_STRIP_BYTE_COUNTS, TIFF_LONG, (strip_byte_count,)),
+        _Tag(TAG_PLANAR_CONFIGURATION, TIFF_SHORT, (1,)),
+        _Tag(TAG_SOFTWARE, TIFF_ASCII, md["software"]),
+        _Tag(TAG_DATETIME, TIFF_ASCII, md["datetime"]),
+        _Tag(TAG_DNG_VERSION, TIFF_BYTE, bytes(DNG_VERSION)),
+        _Tag(TAG_DNG_BACKWARD_VERSION, TIFF_BYTE, bytes(DNG_BACKWARD_VERSION)),
+        _Tag(TAG_UNIQUE_CAMERA_MODEL, TIFF_ASCII, md["unique_camera_model"]),
+        _Tag(TAG_CFA_REPEAT_PATTERN_DIM, TIFF_SHORT, (2, 2)),
+        _Tag(TAG_CFA_PATTERN, TIFF_BYTE, bytes(cfa)),
+        _Tag(TAG_CFA_PLANE_COLOR, TIFF_BYTE, (0, 1, 2)),
+        _Tag(TAG_CFA_LAYOUT, TIFF_SHORT, (1,)),
+        _Tag(TAG_BLACK_LEVEL_REPEAT_DIM, TIFF_SHORT, (1, 1)),
+        _Tag(TAG_BLACK_LEVEL, TIFF_RATIONAL, (0.0,)),
+        _Tag(TAG_WHITE_LEVEL, TIFF_SHORT, (65535,)),
+        _Tag(TAG_DEFAULT_SCALE, TIFF_RATIONAL, (1.0, 1.0)),
+        _Tag(TAG_DEFAULT_CROP_ORIGIN, TIFF_RATIONAL, (0.0, 0.0)),
+        _Tag(TAG_DEFAULT_CROP_SIZE, TIFF_RATIONAL, (float(width), float(height))),
+        _Tag(TAG_COLOR_MATRIX_1, TIFF_SRATIONAL, md["color_matrix1"]),
+        _Tag(TAG_COLOR_MATRIX_2, TIFF_SRATIONAL, md["color_matrix2"]),
+        _Tag(TAG_ANALOG_BALANCE, TIFF_RATIONAL, (1.0, 1.0, 1.0)),
+        _Tag(TAG_AS_SHOT_NEUTRAL, TIFF_RATIONAL, md["as_shot_neutral"]),
+        _Tag(TAG_BASELINE_EXPOSURE, TIFF_SRATIONAL, md["baseline_exposure"]),
+        _Tag(TAG_BASELINE_NOISE, TIFF_RATIONAL, (1.0,)),
+        _Tag(TAG_BASELINE_SHARPNESS, TIFF_RATIONAL, (1.0,)),
+        _Tag(TAG_LINEAR_RESPONSE_LIMIT, TIFF_RATIONAL, (1.0,)),
+        _Tag(TAG_CALIBRATION_ILLUMINANT_1, TIFF_SHORT, (md["calibration_illuminant1"],)),
+        _Tag(TAG_CALIBRATION_ILLUMINANT_2, TIFF_SHORT, (md["calibration_illuminant2"],)),
+        _Tag(TAG_BEST_QUALITY_SCALE, TIFF_RATIONAL, (1.0,)),
+        _Tag(TAG_ACTIVE_AREA, TIFF_LONG, (0, 0, height, width)),
+        _Tag(TAG_COLORIMETRIC_REFERENCE, TIFF_SHORT, (0,)),
+        _Tag(TAG_PROFILE_NAME, TIFF_ASCII, "Embedded"),
+        _Tag(TAG_PROFILE_EMBED_POLICY, TIFF_LONG, (0,)),
+    ]
+    if md["source_filename"]:
+        tags.append(_Tag(TAG_ORIGINAL_RAW_FILE_NAME, TIFF_ASCII, md["source_filename"]))
+    if md.get("camera_serial"):
+        tags.append(_Tag(TAG_CAMERA_SERIAL_NUMBER, TIFF_ASCII, str(md["camera_serial"])))
+    tone_curve = md.get("profile_tone_curve")
+    if tone_curve:
+        vals = tuple(float(v) for v in tone_curve)
+        if len(vals) >= 2:
+            tags.append(_Tag(TAG_PROFILE_TONE_CURVE, TIFF_FLOAT, vals))
+    xmp = md.get("xmp")
+    if isinstance(xmp, str) and xmp.lstrip().startswith("<"):
+        tags.append(_Tag(TAG_XMP, TIFF_BYTE, xmp.encode("utf-8")))
+    elif isinstance(xmp, (bytes, bytearray)) and bytes(xmp).lstrip().startswith(b"<"):
+        tags.append(_Tag(TAG_XMP, TIFF_BYTE, bytes(xmp)))
+    if sub_ifd_offset is not None:
+        tags.append(_Tag(TAG_SUB_IFDS, TIFF_LONG, (sub_ifd_offset,)))
+    return tags
+
+
 def _build_preview_ifd_tags(
     *,
     width: int,
@@ -796,5 +880,71 @@ def write_linear_dng(
     return result
 
 
+def write_bayer_dng(
+    path: str | os.PathLike[str],
+    raw16: np.ndarray,
+    metadata: Mapping[str, Any] | None = None,
+) -> DNGWriteResult:
+    """Write a single-channel 16-bit CFA DNG (Bayer mosaic).
+
+    This mode is intended for compatibility with RAW denoisers that refuse
+    LinearRaw DNGs (Lightroom's AI Denoise, some DxO workflows).  The caller
+    must provide an actual mosaic array (one colour per pixel).
+    """
+    array = np.asarray(raw16)
+    if array.ndim != 2:
+        raise ValueError(f"raw16 must have shape (H, W), got {array.shape}")
+    if array.dtype != np.uint16:
+        raise TypeError(f"raw16 must be numpy.uint16, got {array.dtype}")
+    height, width = int(array.shape[0]), int(array.shape[1])
+    if height <= 0 or width <= 0:
+        raise ValueError("raw16 must not be empty")
+    md = _normalise_metadata(metadata)
+    strip_byte_count = width * height * 2
+    data = np.ascontiguousarray(array, dtype="<u2")
+
+    provisional = _build_bayer_ifd_tags(width=width, height=height, strip_offset=0,
+                                        strip_byte_count=strip_byte_count,
+                                        sub_ifd_offset=None, md=md)
+    ifd0_offset = 8
+    ifd0_size = _ifd_size(provisional)
+    image_offset = _align(ifd0_offset + ifd0_size, 4)
+    tags = _build_bayer_ifd_tags(width=width, height=height, strip_offset=image_offset,
+                                 strip_byte_count=strip_byte_count,
+                                 sub_ifd_offset=None, md=md)
+    ifd_bytes = _build_ifd(tags, ifd0_offset)
+    if len(ifd_bytes) != ifd0_size:  # pragma: no cover
+        raise AssertionError("Bayer IFD size changed between layout and serialization")
+
+    destination = Path(path)
+    if destination.parent and not destination.parent.exists():
+        destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = destination.with_name(destination.name + ".tmp")
+    try:
+        with open(temporary, "wb") as handle:
+            prefix = bytearray(b"II" + struct.pack("<H", 42) + struct.pack("<I", ifd0_offset))
+            prefix += ifd_bytes
+            prefix += b"\x00" * (image_offset - len(prefix))
+            handle.write(prefix)
+            for row in range(height):
+                handle.write(data[row].tobytes())
+        expected = image_offset + strip_byte_count
+        if temporary.stat().st_size != expected:  # pragma: no cover
+            raise IOError("Bayer DNG size mismatch")
+        os.replace(temporary, destination)
+    except BaseException:
+        try:
+            temporary.unlink()
+        except OSError:
+            pass
+        raise
+    return DNGWriteResult(path=str(destination), width=width, height=height,
+                          file_size=os.path.getsize(destination), image_offset=image_offset,
+                          image_bytes=strip_byte_count, preview_bytes=0,
+                          tag_list=tuple(sorted(t.tag for t in tags)))
+
+
 # Friendly alias for callers that use the shorter name.
 write_dng = write_linear_dng
+
+
